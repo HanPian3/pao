@@ -2312,6 +2312,10 @@ function renderCfgTab(body) {
   const ownUser = (s.refsUser && s.refsUser[refKey()]) || "";
 
   body.innerHTML = `
+    <div class="jxb-row" style="margin-bottom:8px">
+      <button class="jxb-btn primary jxb-import-seed">导入内置预设</button>
+      <span class="jxb-dim">补齐画风/限制词/特征注入（不覆盖同名）</span>
+    </div>
     <details class="jxb-acc" data-sec="neg" ${openAttr("neg")}>
       <summary>限制词</summary>
       <div class="jxb-acc-in">
@@ -2713,14 +2717,15 @@ function renderCfgTab(body) {
     }
   };
 
-  const btnImportSeed = $("#jxb-import-seed");
-  if (btnImportSeed) btnImportSeed.onclick = async () => {
-    btnImportSeed.disabled = true;
-    btnImportSeed.textContent = "导入中…";
-    try { await importSeedPresets(); }
-    catch (e) { toast("导入失败：" + String(e.message || e).slice(0, 40), 4000); }
-    finally { btnImportSeed.disabled = false; btnImportSeed.textContent = "导入内置预设"; }
-  };
+  $$(".jxb-import-seed").forEach(btnImportSeed => {
+    btnImportSeed.onclick = async () => {
+      btnImportSeed.disabled = true;
+      btnImportSeed.textContent = "导入中…";
+      try { await importSeedPresets(); }
+      catch (e) { toast("导入失败：" + String(e.message || e).slice(0, 50), 4000); }
+      finally { btnImportSeed.disabled = false; btnImportSeed.textContent = "导入内置预设"; }
+    };
+  });
 
   bindNotePreset({
     listKey: "charNotePresets", idKey: "charNoteId",
@@ -2923,7 +2928,7 @@ function renderSetTab(body) {
     </details>
 
     <div class="jxb-row">
-        <button class="jxb-btn primary" id="jxb-import-seed">导入内置预设</button>
+        <button class="jxb-btn primary jxb-import-seed" id="jxb-import-seed">导入内置预设</button>
         <span class="jxb-dim">把仓库里的画风/限制词/特征注入合并进来（不覆盖同名）</span>
       </div>
       <details class="jxb-acc" data-sec="range" ${openAttr("range")}><summary>生成范围</summary>
