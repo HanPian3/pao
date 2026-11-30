@@ -1566,3 +1566,48 @@ html[data-jxb-draw-theme="dark"] .jxb-draw-card .jxb-draw-head {
   text-shadow: 0 1px 2px rgba(0,0,0,.5);
 }
 .jxb-draw-card > .jxb-draw-pager .jxb-page-num { display: none !important; }
+
+/* ===== 手机端：预设行改成下拉独占一行 + 小图标按钮 ===== */
+@media (max-width: 480px) {
+  #jxb-draw-panel .jxb-row {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    align-items: center;
+  }
+  #jxb-draw-panel .jxb-row > label {
+    flex: 0 0 auto;
+    min-width: 44px;
+  }
+  #jxb-draw-panel .jxb-row > select,
+  #jxb-draw-panel .jxb-row > input:not([type="checkbox"]),
+  #jxb-draw-panel .jxb-row > textarea {
+    flex: 1 1 100% !important;
+    min-width: 0;
+    width: 100%;
+  }
+  #jxb-draw-panel #style-new,
+  #jxb-draw-panel #style-del,
+  #jxb-draw-panel #style-up,
+  #jxb-draw-panel #style-down,
+  #jxb-draw-panel #neg-new,
+  #jxb-draw-panel #neg-del,
+  #jxb-draw-panel #neg-up,
+  #jxb-draw-panel #neg-down,
+  #jxb-draw-panel #char-note-new,
+  #jxb-draw-panel #char-note-del,
+  #jxb-draw-panel #char-note-up,
+  #jxb-draw-panel #char-note-down,
+  #jxb-draw-panel #user-note-new,
+  #jxb-draw-panel #user-note-del,
+  #jxb-draw-panel #user-note-up,
+  #jxb-draw-panel #user-note-down {
+    flex: 0 0 auto !important;
+    width: 30px !important;
+    height: 28px !important;
+    min-width: 30px;
+    padding: 0 !important;
+    font-size: 13px !important;
+    line-height: 1;
+  }
+  #jxb-draw-panel .jxb-btn { font-size: 12px !important; padding: 4px 10px !important; }
+}
