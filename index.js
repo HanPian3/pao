@@ -69,6 +69,36 @@ function defaults() {
   };
 }
 
+
+async function importSeedPresets() {
+  const s = st();
+  let url = "";
+  try { url = new URL("./presets-seed.json", import.meta.url).href; } catch (e) { url = "./scripts/extensions/third-party/pao/presets-seed.json"; }
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) { toast("没找到预设文件（" + r.status + "）", 4000); return; }
+  const seed = await r.json();
+
+  const merge = (listKey, items, idPrefix) => {
+    if (!Array.isArray(s[listKey])) s[listKey] = [];
+    let added = 0;
+    for (const it of items || []) {
+      if (!it || !it.name) continue;
+      if (s[listKey].some(x => x.name === it.name)) continue;
+      s[listKey].push({ id: idPrefix + "_" + Date.now() + "_" + added, name: it.name, text: it.text || "" });
+      added += 1;
+    }
+    return added;
+  };
+
+  const a1 = merge("stylePresets", seed.styles, "st");
+  const a2 = merge("negPresets", seed.negs, "ng");
+  const a3 = merge("charNotePresets", seed.charNotess || seed.charNotes, "cn");
+  const a4 = merge("userNotePresets", seed.userNotess || seed.userNotes, "un");
+  save(true);
+  renderTab("cfg");
+  toast(`已导入：画风 ${a1} / 限制词 ${a2} / 角色注入 ${a3} / 玩家注入 ${a4}`, 4000);
+}
+
 function ensurePresets() {
   const s = st();
   const REV = 10;
@@ -2683,6 +2713,15 @@ function renderCfgTab(body) {
     }
   };
 
+  const btnImportSeed = $("#jxb-import-seed");
+  if (btnImportSeed) btnImportSeed.onclick = async () => {
+    btnImportSeed.disabled = true;
+    btnImportSeed.textContent = "导入中…";
+    try { await importSeedPresets(); }
+    catch (e) { toast("导入失败：" + String(e.message || e).slice(0, 40), 4000); }
+    finally { btnImportSeed.disabled = false; btnImportSeed.textContent = "导入内置预设"; }
+  };
+
   bindNotePreset({
     listKey: "charNotePresets", idKey: "charNoteId",
     selId: "char-note-select", newId: "char-note-new", delId: "char-note-del",
@@ -2883,7 +2922,11 @@ function renderSetTab(body) {
       </div>
     </details>
 
-    <details class="jxb-acc" data-sec="range" ${openAttr("range")}><summary>生成范围</summary>
+    <div class="jxb-row">
+        <button class="jxb-btn primary" id="jxb-import-seed">导入内置预设</button>
+        <span class="jxb-dim">把仓库里的画风/限制词/特征注入合并进来（不覆盖同名）</span>
+      </div>
+      <details class="jxb-acc" data-sec="range" ${openAttr("range")}><summary>生成范围</summary>
       <div class="jxb-acc-in">
         <div class="jxb-row"><label style="flex:0 0 auto">只画正文</label>
           <input type="checkbox" id="set-content" ${s.contentOnly ? "checked" : ""} style="flex:0 0 auto">
