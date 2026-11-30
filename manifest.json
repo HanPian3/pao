@@ -1,0 +1,10 @@
+{
+  "display_name": "炮炮绘",
+  "loading_order": 130,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "绘",
+  "version": "1.1.0"
+}
