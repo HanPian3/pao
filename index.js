@@ -798,9 +798,13 @@ async function chatOnce(cfg, messages, maxTokens = 1500, timeout = 45000, meta =
       last = looksHtml(r.txt) ? "地址返回网页，不是 API" : "返回空（" + String(r.txt || "").slice(0, 100) + "）";
     } catch (e) {
       const m = String(e.message || e);
-      last = /Failed to fetch|NetworkError|Load failed|Network request failed/i.test(m)
-        ? "跨域被拦：这家 API 不允许浏览器直连（换你自己站子的地址）"
-        : m.slice(0, 80);
+      if (/aborted|AbortError/i.test(m)) {
+        last = "副 API 超时（等了 " + Math.round(timeout / 1000) + " 秒还没回）@" + b;
+      } else if (/Failed to fetch|NetworkError|Load failed|Network request failed/i.test(m)) {
+        last = "连不上：" + b + "（网络不通 / 跨域 / 证书） · " + m.slice(0, 40);
+      } else {
+        last = m.slice(0, 60) + " @ " + b;
+      }
     }
   }
   pushHistory({ kind: "llm", ok: false, via: meta.label || "副API", model,
@@ -1092,10 +1096,10 @@ async function autoAnnotate(floor, maxShots) {
 【正文】
 ${numbered}`;
 
-  let r = await chatOnce(st().sub, [{ role: "user", content: prompt }], 900, 45000, { label: "副API·标注" });
+  let r = await chatOnce(st().sub, [{ role: "user", content: prompt }], 900, 120000, { label: "副API·标注" });
   if (!r.ok) {
     const short = paras.slice(0, 6).map((t, i) => `[${i}] ${t.slice(0, 160)}`).join("\n\n");
-    r = await chatOnce(st().sub, [{ role: "user", content: `挑最多 ${maxN} 个值得画的段落，只输出 JSON 数组，没有就输出 []。\n\n${short}` }], 400, 40000, { label: "副API·标注重试" });
+    r = await chatOnce(st().sub, [{ role: "user", content: `挑最多 ${maxN} 个值得画的段落，只输出 JSON 数组，没有就输出 []。\n\n${short}` }], 400, 120000, { label: "副API·标注重试" });
   }
   if (!r.ok) { toast("标注失败：" + String(r.err).slice(0, 80), 5000); return []; }
 
@@ -2227,7 +2231,7 @@ function bindApiTab() {
 【正文】
 ${sample}`;
     const t0 = Date.now();
-    const r = await chatOnce(st().sub, [{ role: "user", content: prompt }], 900, 45000, { label: "副API·试标注", reasoningOk: true });
+    const r = await chatOnce(st().sub, [{ role: "user", content: prompt }], 900, 120000, { label: "副API·试标注", reasoningOk: true });
     if (!r.ok) { out.textContent = "❌ " + r.err; return; }
     const ms = Date.now() - t0;
     let parsed = null;
@@ -2241,7 +2245,7 @@ ${sample}`;
   $("#sub-test").onclick = async () => {
     const msg = $("#sub-msg");
     msg.textContent = "测试中…";
-    const r = await chatOnce(s.sub, [{ role: "user", content: "只回复两个字：正常" }], 512, 40000, { label: "副API·测试", reasoningOk: true });
+    const r = await chatOnce(s.sub, [{ role: "user", content: "只回复两个字：正常" }], 512, 90000, { label: "副API·测试", reasoningOk: true });
     msg.innerHTML = r.ok ? `✅ ${esc(String(r.text).slice(0, 40))}` : `❌ ${esc(r.err)}`;
   };
 }
