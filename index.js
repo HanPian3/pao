@@ -70,34 +70,6 @@ function defaults() {
 }
 
 
-async function importSeedPresets() {
-  const s = st();
-  let url = "";
-  try { url = new URL("./presets-seed.json", import.meta.url).href; } catch (e) { url = "./scripts/extensions/third-party/pao/presets-seed.json"; }
-  const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) { toast("没找到预设文件（" + r.status + "）", 4000); return; }
-  const seed = await r.json();
-
-  const merge = (listKey, items, idPrefix) => {
-    if (!Array.isArray(s[listKey])) s[listKey] = [];
-    let added = 0;
-    for (const it of items || []) {
-      if (!it || !it.name) continue;
-      if (s[listKey].some(x => x.name === it.name)) continue;
-      s[listKey].push({ id: idPrefix + "_" + Date.now() + "_" + added, name: it.name, text: it.text || "" });
-      added += 1;
-    }
-    return added;
-  };
-
-  const a1 = merge("stylePresets", seed.styles, "st");
-  const a2 = merge("negPresets", seed.negs, "ng");
-  const a3 = merge("charNotePresets", seed.charNotess || seed.charNotes, "cn");
-  const a4 = merge("userNotePresets", seed.userNotess || seed.userNotes, "un");
-  save(true);
-  renderTab("cfg");
-  toast(`已导入：画风 ${a1} / 限制词 ${a2} / 角色注入 ${a3} / 玩家注入 ${a4}`, 4000);
-}
 
 function ensurePresets() {
   const s = st();
@@ -1265,6 +1237,25 @@ async function buildPrompt(scene, hasRefs) {
   return parts.join("\n");
 }
 
+
+/** 取某一层的正文（带前后各一层做上下文），用于给该层配图 */
+function storyForFloor(mesid) {
+  try {
+    const chat = getContext().chat || [];
+    const from = Math.max(0, mesid - 1);
+    const to = Math.min(chat.length - 1, mesid + 1);
+    const lines = [];
+    for (let i = from; i <= to; i++) {
+      const m = chat[i];
+      if (!m) continue;
+      const who = m.is_user ? "用户" : (m.name || "角色");
+      const mark = i === mesid ? "【目标楼层】" : "";
+      lines.push(`${mark}${who}：${storyOf(m.mes ?? m.message ?? "")}`);
+    }
+    return lines.join("\n");
+  } catch (e) { return recentStory(6); }
+}
+
 function recentStory(n = 6) {
   try {
     const chat = getContext().chat || [];
@@ -1412,7 +1403,7 @@ function bindCard(card, mesid, seq) {
       const tagText = tagsIn(textOf(mesid))[seq]?.[0] || "";
       const inner = tagText.replace(new RegExp(`^<${TAG}>|</${TAG}>$`, "gi"), "").trim();
       let scene = inner ? { scene: inner } : null;
-      const r = await genScene(recentStory(6), inner || "");
+      const r = await genScene(storyForFloor(mesid), inner || "");
       if (r.ok) {
         if (inner) scene = Object.assign({}, r.data, { scene: inner });
         else if (r.data.should_draw === false && (Number(st().minShots) || 0) === 0) {
@@ -2312,10 +2303,6 @@ function renderCfgTab(body) {
   const ownUser = (s.refsUser && s.refsUser[refKey()]) || "";
 
   body.innerHTML = `
-    <div class="jxb-row" style="margin-bottom:8px">
-      <button class="jxb-btn primary jxb-import-seed">导入内置预设</button>
-      <span class="jxb-dim">补齐画风/限制词/特征注入（不覆盖同名）</span>
-    </div>
     <details class="jxb-acc" data-sec="neg" ${openAttr("neg")}>
       <summary>限制词</summary>
       <div class="jxb-acc-in">
@@ -2717,16 +2704,6 @@ function renderCfgTab(body) {
     }
   };
 
-  $$(".jxb-import-seed").forEach(btnImportSeed => {
-    btnImportSeed.onclick = async () => {
-      btnImportSeed.disabled = true;
-      btnImportSeed.textContent = "导入中…";
-      try { await importSeedPresets(); }
-      catch (e) { toast("导入失败：" + String(e.message || e).slice(0, 50), 4000); }
-      finally { btnImportSeed.disabled = false; btnImportSeed.textContent = "导入内置预设"; }
-    };
-  });
-
   bindNotePreset({
     listKey: "charNotePresets", idKey: "charNoteId",
     selId: "char-note-select", newId: "char-note-new", delId: "char-note-del",
@@ -2927,11 +2904,7 @@ function renderSetTab(body) {
       </div>
     </details>
 
-    <div class="jxb-row">
-        <button class="jxb-btn primary jxb-import-seed" id="jxb-import-seed">导入内置预设</button>
-        <span class="jxb-dim">把仓库里的画风/限制词/特征注入合并进来（不覆盖同名）</span>
-      </div>
-      <details class="jxb-acc" data-sec="range" ${openAttr("range")}><summary>生成范围</summary>
+<details class="jxb-acc" data-sec="range" ${openAttr("range")}><summary>生成范围</summary>
       <div class="jxb-acc-in">
         <div class="jxb-row"><label style="flex:0 0 auto">只画正文</label>
           <input type="checkbox" id="set-content" ${s.contentOnly ? "checked" : ""} style="flex:0 0 auto">
