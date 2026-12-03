@@ -1,10 +1,10 @@
 {
-  "display_name": "炮炮绘",
+  "display_name": "饼饼绘",
   "loading_order": 130,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "style.css",
   "author": "绘",
-  "version": "1.2.2"
+  "version": "1.2.3"
 }

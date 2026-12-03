@@ -29,9 +29,16 @@ function defaults() {
     refsChar: {},
     refsFace: {},
     refsUser: {},
+    refsCharByChar: {},   // 按角色锁定的主角图
+    refsFaceByChar: {},
+    refsUserByChar: {},   // 按角色锁定的玩家图
+    refsUserGlobal: "", // 全局锁定的玩家图
+    charLock: "chat",
+    userLock: "chat",
     gallery: [],
     orb: { x: null, y: null },
     theme: "light",
+    skin: "classic",   // classic | xmas
     // 设置页
     autoTag: false,
     autoDraw: false,
@@ -45,7 +52,10 @@ function defaults() {
     sendUserRef: false,
     faceOnly: true,
     stylizeFace: false,   // 允许画风把脸二次元化（不锁写实骨骼）
-    composeMode: "lr",
+    composeMode: "off",
+    imgRatio: "3:4",
+    panelLayout: "random",
+    charAge: "",
     loreEnabled: false,   // 是否读取世界书
     loreBook: "",         // 世界书名
     loreKeys: "",         // 只取含这些词的条目（逗号分隔，留空=全取）   // 两张参考图的处理：lr 左右拼 / tb 上下拼 / off 分别发
@@ -70,6 +80,160 @@ function defaults() {
 }
 
 
+
+/** 读取 presets-seed.json，把仓库里的预设合并进用户设置（不删任何已有项） */
+async function mergeSeedPresets(overwriteSame) {
+  const s = st();
+  let url = "";
+  try { url = new URL("./presets-seed.json", import.meta.url).href; }
+  catch (e) { url = "/scripts/extensions/third-party/pao/presets-seed.json"; }
+
+  let seed;
+  try {
+    const r = await fetch(url, { cache: "no-store" });
+    if (!r.ok) { toast("没找到 presets-seed.json（" + r.status + "）", 4000); return; }
+    seed = await r.json();
+  } catch (e) {
+    toast("读取预设文件失败：" + String(e.message || e).slice(0, 40), 4000);
+    return;
+  }
+
+  const stat = { added: 0, updated: 0, kept: 0 };
+
+  const merge = (listKey, items, idPrefix) => {
+    if (!Array.isArray(s[listKey])) s[listKey] = [];
+    for (const it of items || []) {
+      if (!it || !it.name) continue;
+      const name = String(it.name).trim();
+      const text = String(it.text || "");
+      const idx = s[listKey].findIndex(x => String(x.name || "").trim() === name);
+      if (idx < 0) {
+        s[listKey].push({ id: idPrefix + "_" + Date.now() + "_" + stat.added, name, text });
+        stat.added += 1;
+      } else if (overwriteSame) {
+        if (s[listKey][idx].text !== text) {
+          s[listKey][idx].text = text;
+          stat.updated += 1;
+        } else {
+          stat.kept += 1;
+        }
+      } else {
+        // 同名不覆盖；只有原本为空才补内容
+        if (!String(s[listKey][idx].text || "").trim() && text) {
+          s[listKey][idx].text = text;
+          stat.updated += 1;
+        } else {
+          stat.kept += 1;
+        }
+      }
+    }
+  };
+
+  merge("stylePresets", seed.styles, "st");
+  merge("negPresets", seed.negs, "ng");
+  merge("charNotePresets", seed.charNotes, "cn");
+  merge("userNotePresets", seed.userNotes, "un");
+
+  save(true);
+  renderTab("cfg");
+  toast(`导入完成：新增 ${stat.added} · 更新 ${stat.updated} · 保留 ${stat.kept}`, 4500);
+}
+
+/** 切换美化：classic=原版透明风，xmas=圣诞版 */
+function applySkin(name, opts) {
+  const want = (name === "xmas") ? "xmas" : "classic";
+  const quiet = !!(opts && opts.quiet);
+  document.documentElement.setAttribute("data-jxb-skin", want);
+
+  let baseHref = "";
+  try { baseHref = new URL("style.css", import.meta.url).href; } catch (e) { }
+  let xmasHref = "";
+  try { xmasHref = new URL("style-xmas.css", import.meta.url).href; } catch (e) { }
+
+  const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
+  const base = links.find(l => {
+    const h = l.getAttribute("href") || "";
+    return baseHref && h.indexOf(baseHref.replace(/style\.css$/, "")) === 0 && /\/style\.css(\?|$)/.test(h);
+  });
+
+  let xmas = document.getElementById("jxb-skin-xmas");
+  if (want === "classic") {
+    if (xmas) xmas.remove();
+    document.querySelectorAll('link[data-jxb-disabled="1"]').forEach(l => {
+      l.disabled = false;
+      delete l.dataset.jxbDisabled;
+    });
+    if (base) base.disabled = false;
+    return;
+  }
+
+  // 切圣诞：先加载成功，再关旧皮肤；加载失败则保持原样并提示
+  if (!xmas) {
+    xmas = document.createElement("link");
+    xmas.id = "jxb-skin-xmas";
+    xmas.rel = "stylesheet";
+    xmas.href = (xmasHref || "style-xmas.css") + "?v=" + (window.__jxbSkinVer || Date.now());
+    xmas.onload = () => {
+      if (base) { base.disabled = true; base.dataset.jxbDisabled = "1"; }
+    };
+    xmas.onerror = () => {
+      xmas.remove();
+      if (base) base.disabled = false;
+      if (!quiet) toast("圣诞版样式加载失败，已保持原版", 4000);
+    };
+    document.head.appendChild(xmas);
+  } else if (base && !xmas.sheet) {
+    // 正在加载，等它
+  } else if (base) {
+    base.disabled = true;
+    base.dataset.jxbDisabled = "1";
+  }
+}
+
+
+
+/** 面板拖动：按住标题栏可移动，位置记在设置里 */
+function setupPanelDrag(panel) {
+  const head = panel.querySelector(".jxb-draw-head");
+  if (!head || head.dataset.dragReady === "1") return;
+  head.dataset.dragReady = "1";
+  head.style.cursor = "move";
+  head.style.touchAction = "none";
+
+  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+
+  head.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button, .jxb-draw-x, .jxb-tab, select, input")) return;
+    const r = panel.getBoundingClientRect();
+    dragging = true;
+    sx = e.clientX; sy = e.clientY;
+    ox = r.left; oy = r.top;
+    panel.style.transition = "none";
+    try { head.setPointerCapture(e.pointerId); } catch (err) { }
+  });
+
+  head.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    const nx = Math.min(window.innerWidth - 40, Math.max(-w + 80, ox + dx));
+    const ny = Math.min(window.innerHeight - 40, Math.max(0, oy + dy));
+    panel.style.left = nx + "px";
+    panel.style.top = ny + "px";
+    panel.style.transform = "none";
+  });
+
+  head.addEventListener("pointerup", () => {
+    if (!dragging) return;
+    dragging = false;
+    panel.style.transition = "";
+    try {
+      const st0 = st();
+      st0.panelPos = { x: parseInt(panel.style.left, 10) || 0, y: parseInt(panel.style.top, 10) || 0 };
+      save();
+    } catch (e) { }
+  });
+}
 
 function ensurePresets() {
   const s = st();
@@ -374,15 +538,32 @@ function nameSubjects(obj, cName, uName) {
   return obj;
 }
 
+function scopeCharKey() { return "char:" + (charName() || "none"); }
+
 function refsFor() {
   const s = st();
   const k = refKey();
-  const full = (s.refsChar && s.refsChar[k]) || "";
-  const face = (s.refsFace && s.refsFace[k]) || "";
+  const ck = scopeCharKey();
+
+  const fullChat = (s.refsChar && s.refsChar[k]) || "";
+  const faceChat = (s.refsFace && s.refsFace[k]) || "";
+  const fullChar = (s.refsCharByChar && s.refsCharByChar[ck]) || "";
+  const faceChar = (s.refsFaceByChar && s.refsFaceByChar[ck]) || "";
+
+  const full = (s.charLock === "char" ? (fullChar || fullChat) : fullChat);
+  const face = (s.charLock === "char" ? (faceChar || faceChat) : faceChat);
+
+  const userChat = (s.refsUser && s.refsUser[k]) || "";
+  const userChar = (s.refsUserByChar && s.refsUserByChar[ck]) || "";
+  const userG = s.refsUserGlobal || "";
+  const userURL = s.userLock === "global" ? (userG || userChat)
+                : s.userLock === "char" ? (userChar || userChat)
+                : userChat;
+
   const onC = charRefOn();
   const onU = userRefOn();
   const c = onC ? ((s.faceOnly && face) ? face : full) : "";
-  const u = onU ? ((s.refsUser && s.refsUser[k]) || "") : "";
+  const u = onU ? userURL : "";
   return { char: c, user: u, full, face, hasChar: !!c, hasUser: !!u };
 }
 
@@ -1163,6 +1344,24 @@ async function buildPrompt(scene, hasRefs) {
   if (cNote) parts.push(`「${cleanText(charName()) || "角色"}」的固定特征：${cNote}`);
   if (uNote && (twoShot() || refsFor().user)) parts.push(`「${cleanText(userName()) || "玩家"}」的固定特征：${uNote}`);
 
+  const _age = String(st().charAge || "").trim();
+  if (_age) {
+    parts.push("「" + (cleanText(charName()) || "角色") + "」当前年龄设定为 " + _age +
+      " 岁：脸部与身形要呈现对应年龄感（未成年偏幼态、五官更圆、婴儿肥），" +
+      "但五官轮廓仍与原参考图保持一致。");
+  }
+  const _pl = String(st().panelLayout || "random");
+  if (_pl === "cross") {
+    parts.push("分镜布局：十字格，一页平均分成四个等大的格子（2×2），边框粗细一致，阅读顺序自左向右、自上而下。");
+  } else if (_pl === "rows") {
+    parts.push("分镜布局：上下四行竖排，四格等高横向贯通，自上而下阅读，格子之间留细黑边。");
+  } else {
+    parts.push("分镜布局：格子比例与切分随机，不要全部一样大，允许竖长格与斜切格混用。");
+  }
+
+  const _ratio = String(st().imgRatio || "").trim();
+  if (_ratio) parts.push("画面比例：" + _ratio + "（构图与裁切按这个比例安排）。");
+
   if (hasRefs && st().stylizeFace) {
     parts.push("这张脸来自参考图，但允许按画风简化：保留眼型、双眼间距、脸型比例、发色与瞳色；" +
       "允许把五官结构、皮肤质感、阴影层次按画风重画，不要求写实骨骼，不要求真实毛孔与高光。" +
@@ -1347,9 +1546,10 @@ function makeCard(mesid, seq) {
   card.dataset.seq = String(seq);
   card.innerHTML = `
     <div class="jxb-draw-head">
-      <span class="jxb-draw-title">炮炮绘</span>
+      <span class="jxb-draw-title">饼饼绘</span>
       <span class="jxb-draw-timer"></span>
       <span class="jxb-draw-spacer"></span>
+      <button class="jxb-draw-btn jxb-fold" data-act="fold" title="折叠/展开">▾</button>
       <button class="jxb-draw-btn" data-act="gen">生图</button>
       <button class="jxb-draw-btn" data-act="view">提示词</button>
       <button class="jxb-draw-btn" data-act="del">删除</button>
@@ -1368,6 +1568,18 @@ function bindCard(card, mesid, seq) {
   const status = $(".jxb-draw-timer", card);
   const body = $(".jxb-draw-body", card);
   const pager = $(".jxb-draw-pager", card);
+  const bodyEl = $(".jxb-draw-body", card);
+  const foldBtn = $('[data-act="fold"]', card);
+  if (foldBtn) {
+    foldBtn.onclick = (e) => {
+      e.stopPropagation();
+      const folded = card.dataset.folded === "1";
+      card.dataset.folded = folded ? "0" : "1";
+      if (bodyEl) bodyEl.style.display = folded ? "" : "none";
+      if (pager) pager.style.display = folded && card.dataset.multi === "1" ? "" : "none";
+      foldBtn.textContent = folded ? "▾" : "▸";
+    };
+  }
   const pageNum = $(".jxb-page-num", card);
   const setStatus = (t) => {
     card.dataset.status = t;
@@ -1664,7 +1876,7 @@ function openImageLightbox(url, name, prompt) {
   });
 }
 
-function openPromptViewer(text) {
+function openPromptViewer(text, onSave) {
   const old = document.getElementById("jxb-pv");
   if (old) old.remove();
 
@@ -1683,6 +1895,11 @@ function openPromptViewer(text) {
   title.textContent = "这一张的提示词";
   title.style.cssText = "color:#F3F5F9;font-size:14px;font-weight:700;";
 
+  const edit = document.createElement("button");
+  edit.textContent = "编辑";
+  edit.style.cssText = "padding:6px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.3);" +
+    "background:rgba(255,255,255,.08);color:#fff;font-size:13px;margin-right:8px;";
+
   const btn = document.createElement("button");
   btn.textContent = "关闭";
   btn.style.cssText = "padding:6px 18px;border-radius:999px;border:1px solid rgba(255,255,255,.3);" +
@@ -1697,7 +1914,41 @@ function openPromptViewer(text) {
     "font:12.5px/1.75 ui-monospace,Consolas,monospace;";
 
   bar.appendChild(title);
-  bar.appendChild(btn);
+  const rightBox = document.createElement("span");
+  rightBox.appendChild(edit);
+  rightBox.appendChild(btn);
+  bar.appendChild(rightBox);
+  let editing = false;
+  edit.onclick = () => {
+    if (!editing) {
+      const ta = document.createElement("textarea");
+      ta.value = pre.textContent;
+      ta.style.cssText = "flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;" +
+        "padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,.2);" +
+        "background:rgba(255,255,255,.06);color:#E9EDF5;font-size:13px;line-height:1.5;" +
+        "font-family:inherit;resize:none;white-space:pre-wrap;";
+      ta.dataset.role = "pv-edit";
+      d.replaceChild(ta, pre);
+      ta.focus();
+      editing = true;
+      edit.textContent = "保存";
+    } else {
+      const ta = d.querySelector('[data-role="pv-edit"]');
+      const val = ta ? ta.value : "";
+      pre.textContent = val;
+      d.replaceChild(pre, ta);
+      editing = false;
+      edit.textContent = "编辑";
+      try {
+        if (typeof onSave === "function") onSave(val);
+        else if (navigator.clipboard) navigator.clipboard.writeText(val);
+        toast(onSave ? "提示词已保存" : "已复制到剪贴板", 2500);
+      } catch (e) {
+        toast("保存失败：" + String(e.message || e).slice(0, 30), 3000);
+      }
+    }
+  };
+
   d.appendChild(bar);
   d.appendChild(pre);
   d.addEventListener("click", (e) => { if (e.target === d) d.remove(); });
@@ -1778,6 +2029,16 @@ function addFloorButton(mes, mesid) {
   btn.className = "mes_button jxb-draw-open";
   btn.title = "AI 选位置插图";
   btn.classList.add("jxb-open-ginger");
+
+  const armFx = () => {
+    try {
+      btn.classList.add("jxb-armed");
+      clearTimeout(btn._armTimer);
+      btn._armTimer = setTimeout(() => btn.classList.remove("jxb-armed"), 2600);
+    } catch (e) { }
+  };
+  btn.addEventListener("pointerdown", armFx, true);
+
   let working = false;
   btn.onclick = async () => {
     if (working) { toast("正在标注…"); return; }
@@ -1942,7 +2203,7 @@ function buildPanel() {
   const orb = document.createElement("div");
   orb.id = "jxb-draw-orb";
   orb.dataset.theme = st().theme || "light";
-  orb.title = "炮炮绘";
+  orb.title = "饼饼绘";
   orb.innerHTML = `<svg class="jxb-orb-fox" viewBox="0 0 64 64" width="38" height="38" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <path d="M12 12 L25 27 L32 23 L39 27 L52 12 L48 41 C48 49 41 54 32 54 C23 54 16 49 16 41 Z" fill="#F68B50" stroke="#7A4428" stroke-width="2.6" stroke-linejoin="round"/>
     <path d="M15 16 L23 26 L18 28 Z" fill="#FFD1B8"/>
@@ -1985,7 +2246,7 @@ function buildPanel() {
           <circle cx="18" cy="23" r="1.3" fill="#7FD8BE"/>
         </svg>
       </span>
-      <b>炮炮绘</b>
+      <b>饼饼绘</b>
       <span class="jxb-mascot-fox" title="小狐狸" aria-hidden="true">
         <svg viewBox="0 0 36 36" width="20" height="20" xmlns="http://www.w3.org/2000/svg">
           <path d="M6 7 L14 16 L18 13.8 L22 16 L30 7 L27.5 23.5 C27.5 28 23.5 31 18 31 C12.5 31 8.5 28 8.5 23.5 Z" fill="#F68B50" stroke="#7A4428" stroke-width="1.8" stroke-linejoin="round"/>
@@ -2008,6 +2269,7 @@ function buildPanel() {
     </div>
     <div class="jxb-draw-body2" id="jxb-draw-body2"></div>`;
   document.body.appendChild(p);
+  try { setupPanelDrag(p); } catch (e) { }
 
   const applyTheme = (nextTheme) => {
     const s = st();
@@ -2040,6 +2302,7 @@ function buildPanel() {
     const t = e.target;
     if (!t?.closest) return;
     if (t.closest("#jxb-draw-panel") || t.closest("#jxb-draw-orb") || t.closest(".jxb-editor-box")) return;
+    if (t.closest("#jxb-lightbox") || t.closest("#jxb-pv")) return;
     p.classList.remove("on");
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") p.classList.remove("on"); });
@@ -2084,12 +2347,19 @@ function togglePanel() {
   if (!p) return;
   p.classList.toggle("on");
   if (p.classList.contains("on")) {
-    const r = $("#jxb-draw-orb").getBoundingClientRect();
     const w = Math.min(420, window.innerWidth - 24);
-    const left = Math.min(window.innerWidth - w - 12, Math.max(12, r.left - w - 12));
+    const r = $("#jxb-draw-orb").getBoundingClientRect();
     p.style.width = w + "px";
-    p.style.left = left + "px";
-    p.style.top = Math.max(12, Math.min(window.innerHeight - 200, r.top - 40)) + "px";
+    const savedPos = (st() || {}).panelPos;
+    if (savedPos && Number.isFinite(savedPos.x) && Number.isFinite(savedPos.y)) {
+      p.style.left = savedPos.x + "px";
+      p.style.top = savedPos.y + "px";
+      p.style.transform = "none";
+    } else {
+      const left = Math.min(window.innerWidth - w - 12, Math.max(12, r.left - w - 12));
+      p.style.left = left + "px";
+      p.style.top = Math.max(12, Math.min(window.innerHeight - 200, r.top - 40)) + "px";
+    }
     renderTab(currentTab);
   }
 }
@@ -2133,10 +2403,14 @@ function apiBlock(title, cfg, prefix, msgId) {
 
 function renderApiTab(body) {
   const s = st();
+  if (!s.api || typeof s.api !== "object") s.api = { base: "", key: "", model: "" };
+  if (!s.sub || typeof s.sub !== "object") s.sub = { base: "", key: "", model: "" };
+  s.api.base = s.api.base || ""; s.api.key = s.api.key || ""; s.api.model = s.api.model || "";
+  s.sub.base = s.sub.base || ""; s.sub.key = s.sub.key || ""; s.sub.model = s.sub.model || "";
   body.innerHTML = apiBlock("生图 API（主）", s.api, "api", "api-msg")
 
     + apiBlock("副 API", s.sub, "sub", "sub-msg")
-    + `<div class="jxb-dim" style="margin-top:8px">由炮炮和D老师友情研发，出问题概不负责</div>`;
+    + `<div class="jxb-dim" style="margin-top:8px">由酱香饼和D老师友情研发，出问题概不负责</div>`;
   bindApiTab();
 }
 
@@ -2307,6 +2581,10 @@ function renderCfgTab(body) {
   const ownUser = (s.refsUser && s.refsUser[refKey()]) || "";
 
   body.innerHTML = `
+    <div class="jxb-row" style="margin-bottom:8px;flex-wrap:wrap">
+      <button class="jxb-btn primary jxb-merge-presets" data-mode="add">导入新画风</button>
+      <span class="jxb-dim">只新增/补空，不删除你自己的预设</span>
+    </div>
     <details class="jxb-acc" data-sec="neg" ${openAttr("neg")}>
       <summary>限制词</summary>
       <div class="jxb-acc-in">
@@ -2358,14 +2636,27 @@ function renderCfgTab(body) {
         </div>
         <div class="jxb-dim">画风是二次元/草稿风时选第二项，否则脸会被锁成半写实。</div>
         <div class="jxb-row">
-          <label>双人参考</label>
-          <select id="id-compose">
-            <option value="lr" ${(s.composeMode || "lr") === "lr" ? "selected" : ""}>合成为一张（左右）</option>
-            <option value="tb" ${s.composeMode === "tb" ? "selected" : ""}>合成为一张（上下）</option>
-            <option value="off" ${s.composeMode === "off" ? "selected" : ""}>分开发两张（慢，易超时）</option>
+          <label>分镜布局</label>
+          <select id="id-panels">
+            <option value="random" ${(s.panelLayout || "random") === "random" ? "selected" : ""}>随机分镜（默认）</option>
+            <option value="cross" ${s.panelLayout === "cross" ? "selected" : ""}>十字格（四格均分）</option>
+            <option value="rows" ${s.panelLayout === "rows" ? "selected" : ""}>上下四行（竖排）</option>
           </select>
         </div>
-        <div class="jxb-dim">两张参考图会拼成一张带 1/2 编号的图再发，单图接口也能同时看到两张脸。</div>
+        <div class="jxb-row">
+          <label>画面比例</label>
+          <select id="id-ratio">
+            <option value="1:1" ${(s.imgRatio || "3:4") === "1:1" ? "selected" : ""}>1:1 方形</option>
+            <option value="3:4" ${(s.imgRatio || "3:4") === "3:4" ? "selected" : ""}>3:4 竖图</option>
+            <option value="4:3" ${(s.imgRatio || "3:4") === "4:3" ? "selected" : ""}>4:3 横图</option>
+          </select>
+        </div>
+        <div class="jxb-row">
+          <label>角色年龄</label>
+          <input id="id-age" type="number" min="1" max="120" placeholder="留空=按参考图" value="${esc(String(s.charAge ?? ""))}">
+        </div>
+        <div class="jxb-dim">年龄只影响脸部的幼态/成熟度，不改画风；剧情里角色变年轻就填上。</div>
+
         <div class="jxb-row">
           <label>玩家性别</label>
           <select id="id-usergender">
@@ -2410,6 +2701,13 @@ function renderCfgTab(body) {
       <div class="jxb-acc-in">
         <div class="jxb-thumb" id="thumb-char">${ownChar ? `<img src="${ownChar}">` : "未上传"}</div>
         <input type="file" accept="image/*" id="file-char" hidden>
+        <div class="jxb-row">
+          <label>锁定范围</label>
+          <select id="lock-char">
+            <option value="chat" ${(s.charLock || "chat") === "chat" ? "selected" : ""}>只锁这个聊天</option>
+            <option value="char" ${s.charLock === "char" ? "selected" : ""}>锁这个角色（所有聊天）</option>
+          </select>
+        </div>
         <div class="jxb-row" style="margin-top:6px">
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;margin-right:8px">
             <input type="checkbox" id="on-char" ${charRefOn() ? "checked" : ""}> 启用
@@ -2435,6 +2733,14 @@ function renderCfgTab(body) {
       <div class="jxb-acc-in">
         <div class="jxb-thumb" id="thumb-user">${ownUser ? `<img src="${ownUser}">` : "未上传"}</div>
         <input type="file" accept="image/*" id="file-user" hidden>
+        <div class="jxb-row">
+          <label>锁定范围</label>
+          <select id="lock-user">
+            <option value="chat" ${(s.userLock || "chat") === "chat" ? "selected" : ""}>只锁这个聊天</option>
+            <option value="char" ${s.userLock === "char" ? "selected" : ""}>锁这个角色（所有聊天）</option>
+            <option value="global" ${s.userLock === "global" ? "selected" : ""}>全局（所有聊天）</option>
+          </select>
+        </div>
         <div class="jxb-row" style="margin-top:6px">
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;margin-right:8px">
             <input type="checkbox" id="on-user" ${userRefOn() ? "checked" : ""}> 启用
@@ -2471,6 +2777,19 @@ function renderCfgTab(body) {
   };
   bindT("#cfg-negative", syncPreset("negPresets", "negId", "negative"));
   bindT("#cfg-style", syncPreset("stylePresets", "styleId", "style"));
+
+  $$(".jxb-merge-presets").forEach(btn => {
+    btn.onclick = async () => {
+      const mode = btn.dataset.mode;
+      if (mode === "sync" && !confirm("同名画风会被仓库版本覆盖，确定？")) return;
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "导入中…";
+      try { await mergeSeedPresets(mode === "sync"); }
+      catch (e) { toast("导入失败：" + String(e.message || e).slice(0, 40), 4000); }
+      finally { btn.disabled = false; btn.textContent = old; }
+    };
+  });
 
   const bindOrder = (upId, downId, listKey, idKey, prefix) => {
     const move = (dir) => {
@@ -2570,6 +2889,36 @@ function renderCfgTab(body) {
     s.stylizeFace = stz.value === "1";
     save(true);
     toast(s.stylizeFace ? "已允许二次元化（脸会按画风简化）" : "已严格锁脸");
+  };
+
+  const pn = $("#id-panels");
+  if (pn) pn.onchange = () => { s.panelLayout = pn.value; save(true); toast("分镜布局：" + pn.selectedOptions[0].textContent); };
+
+  const lc = $("#lock-char");
+  if (lc) lc.onchange = () => {
+    s.charLock = lc.value;
+    if (lc.value === "char" && s.refsChar[refKey()]) s.refsCharByChar[scopeCharKey()] = s.refsChar[refKey()];
+    save(true); renderTab("cfg");
+    toast(lc.value === "char" ? "主角图已锁定到角色" : "主角图只锁当前聊天");
+  };
+  const lu = $("#lock-user");
+  if (lu) lu.onchange = () => {
+    s.userLock = lu.value;
+    if (lu.value === "char" && s.refsUser[refKey()]) s.refsUserByChar[scopeCharKey()] = s.refsUser[refKey()];
+    if (lu.value === "global" && s.refsUser[refKey()]) s.refsUserGlobal = s.refsUser[refKey()];
+    save(true); renderTab("cfg");
+    toast(lu.value === "global" ? "玩家图已设为全局" : lu.value === "char" ? "玩家图已锁定到角色" : "玩家图只锁当前聊天");
+  };
+
+  const rt = $("#id-ratio");
+  if (rt) rt.onchange = () => { s.imgRatio = rt.value; save(true); toast("画面比例：" + rt.value); };
+
+  const ag = $("#id-age");
+  if (ag) ag.onchange = () => {
+    const v = String(ag.value || "").trim();
+    s.charAge = v === "" ? "" : (parseInt(v, 10) || "");
+    save(true);
+    toast(s.charAge ? ("角色年龄：" + s.charAge + " 岁") : "已清空年龄参考");
   };
 
   const cp = $("#id-compose");
@@ -2740,7 +3089,9 @@ function renderCfgTab(body) {
   pick("#pick-char", "#file-char", async (url, face) => {
     if (!cname) { toast("先打开一个角色聊天", 4000); return; }
     const k = refKey().replace(/[^\w]/g, "_");
-    s.refsChar[refKey()] = (await uploadRefImage(url, "char_" + k)) || url;
+    const _curl = (await uploadRefImage(url, "char_" + k)) || url;
+    s.refsChar[refKey()] = _curl;
+    if (s.charLock === "char") s.refsCharByChar[scopeCharKey()] = _curl;
     if (face) s.refsFace[refKey()] = (await uploadRefImage(face, "face_" + k)) || face;
     save(true);
     setTimeout(() => renderTab("cfg"), 60);
@@ -2748,7 +3099,10 @@ function renderCfgTab(body) {
 
   pick("#pick-user", "#file-user", async url => {
     const k = refKey().replace(/[^\w]/g, "_");
-    s.refsUser[refKey()] = (await uploadRefImage(url, "user_" + k)) || url;
+    const _uurl = (await uploadRefImage(url, "user_" + k)) || url;
+    s.refsUser[refKey()] = _uurl;
+    if (s.userLock === "char") s.refsUserByChar[scopeCharKey()] = _uurl;
+    if (s.userLock === "global") s.refsUserGlobal = _uurl;
     save(true);
     setTimeout(() => renderTab("cfg"), 60);
   });
@@ -2770,7 +3124,12 @@ function renderCfgTab(body) {
     } catch (e) { toast("重裁失败：" + e.message, 4000); }
   };
 
-  if ($("#clear-char")) $("#clear-char").onclick = () => { delete s.refsChar[refKey()]; delete s.refsFace[refKey()]; save(true); renderTab("cfg"); };
+  if ($("#clear-char")) $("#clear-char").onclick = () => {
+    delete s.refsChar[refKey()]; delete s.refsFace[refKey()];
+    if (s.refsCharByChar) delete s.refsCharByChar[scopeCharKey()];
+    if (s.refsFaceByChar) delete s.refsFaceByChar[scopeCharKey()];
+    save(true); renderTab("cfg");
+  };
   if ($("#clear-user")) $("#clear-user").onclick = () => { delete s.refsUser[refKey()]; save(true); renderTab("cfg"); };
   bindAccState(body);
 
@@ -2862,6 +3221,20 @@ function renderSetTab(body) {
   const s = st();
   const worlds = worldNames();
   body.innerHTML = `
+    <details class="jxb-acc" data-sec="skin" ${openAttr("skin")}>
+      <summary>美化（皮肤）</summary>
+      <div class="jxb-acc-in">
+        <div class="jxb-row">
+          <label>当前美化</label>
+          <select id="id-skin">
+            <option value="classic" ${(st().skin || "classic") === "classic" ? "selected" : ""}>原版 · 透明水晶球</option>
+            <option value="xmas" ${st().skin === "xmas" ? "selected" : ""}>圣诞版 · 姜饼与花环</option>
+          </select>
+        </div>
+        <div class="jxb-dim">切换后界面、壁纸、按钮、水晶球会一起变化；若没变化刷新一次。</div>
+      </div>
+    </details>
+
     <details class="jxb-acc" data-sec="auto" ${openAttr("auto")}><summary>自动流程</summary>
       <div class="jxb-acc-in">
         <div class="jxb-row"><label style="flex:0 0 auto">自动生图 tag</label>
@@ -2962,6 +3335,15 @@ function renderSetTab(body) {
     et.addEventListener("input", () => { s.excludeTags = et.value; save(); });
     et.addEventListener("change", () => { s.excludeTags = et.value; save(); });
   }
+  const skSel = body.querySelector("#id-skin");
+  if (skSel) skSel.onchange = () => {
+    const s0 = st();
+    s0.skin = skSel.value;
+    save(true);
+    try { applySkin(s0.skin); } catch (e) { }
+    toast(s0.skin === "xmas" ? "已切换到圣诞版" : "已切换到原版", 2500);
+  };
+
 }
 
 /* ================= 启动 ================= */
@@ -2978,7 +3360,20 @@ function fixGalleryUrls() {
 
 jQuery(async () => {
   ensureRegex();
+  try {
+    const s0 = st();
+    if (!s0.uiRefcharFixed) {
+      if (Array.isArray(s0.uiOpen)) s0.uiOpen = s0.uiOpen.filter(k => k !== "refchar" && k !== "skin");
+      s0.uiRefcharFixed = 1;
+      save();
+    }
+  } catch (e) { }
+  try { applySkin(st().skin); } catch (e) { }
   ensurePresets();
+  // 双人参考已改为默认双图，旧设置统一迁移为 off
+  try {
+    if (st().composeMode !== off) { st().composeMode = off; save(); }
+  } catch (e) { }
   fixGalleryUrls();
   buildPanel();
 
@@ -3083,5 +3478,5 @@ jQuery(async () => {
       onCharacterMessage();
     } catch (e) { }
   }, 3000);
-  console.log("[炮炮绘] 已启动 v0.5");
+  console.log("[饼饼绘] 已启动 v0.5");
 });
