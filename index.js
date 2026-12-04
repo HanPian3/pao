@@ -885,6 +885,32 @@ function shrinkDataURLTo(dataURL, maxKB) {
   });
 }
 
+/** 上传前压缩参考图：最长边 900px、JPEG 0.86，弱网也能传上去 */
+async function compressRef(dataURL, maxSide = 900, quality = 0.86) {
+  try {
+    const src = String(dataURL || "");
+    if (!src) return dataURLtoBlob(src);
+    const img = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = rej;
+      i.src = src;
+    });
+    const w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+    if (!w || !h) return dataURLtoBlob(src);
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    if (scale >= 1 && src.length < 120 * 1024) return dataURLtoBlob(src);
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", quality));
+    return blob || dataURLtoBlob(src);
+  } catch (e) {
+    return dataURLtoBlob(String(dataURL || ""));
+  }
+}
+
 function dataURLtoBlob(dataURL) {
   const [head, b64] = String(dataURL).split(",");
   const mime = /data:([^;]+)/.exec(head)?.[1] || "image/jpeg";
@@ -1040,8 +1066,8 @@ async function genImage(prompt, refs, cfgOverride) {
         fd2.append("prompt", prompt);
         fd2.append("n", "1");
         fd2.append("size", "1024x1024");
-        fd2.append("image", dataURLtoBlob(refs.char), "char.jpg");
-        fd2.append("image", dataURLtoBlob(refs.user), "user.jpg");
+        fd2.append("image", await compressRef(refs.char), "char.jpg");
+        fd2.append("image", await compressRef(refs.user), "user.jpg");
         console.log("[绘] 双图 edits 发出 · 角色", Math.round(String(refs.char || "").length / 1024) + "KB",
           "· 玩家", Math.round(String(refs.user || "").length / 1024) + "KB",
           "· 地址", b);
@@ -1074,7 +1100,7 @@ async function genImage(prompt, refs, cfgOverride) {
         fd.append("prompt", prompt);
         fd.append("n", "1");
         fd.append("size", "1024x1024");
-        if (refs.char) fd.append("image", dataURLtoBlob(refs.char), "char.jpg");
+        if (refs.char) fd.append("image", await compressRef(refs.char), "char.jpg");
         // 单图分支只发角色（玩家图由上面的双图分支尝试）
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 300000);
